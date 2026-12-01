@@ -11,7 +11,13 @@
 // Contributors:
 //   ZettaScale Zenoh Team, <zenoh@zettascale.tech>
 //
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use zenoh_buffers::{BBuf, ZSlice, ZSliceBuffer};
 use zenoh_core::zcondfeat;
@@ -95,6 +101,9 @@ pub(crate) struct TransportLinkUnicast {
     pub(crate) config: TransportLinkUnicastConfig,
     #[cfg(feature = "shared-memory")]
     pub(crate) shm_handoff: Box<TransportLinkShmHandoff>,
+    // LOCAL PATCH: set when the peer sends a `Close` on this link, and read by its TX half,
+    // so that what the link then holds is not counted as lost to a live reader (BER-2676).
+    closed_by_peer: Arc<AtomicBool>,
 }
 
 impl TransportLinkUnicast {
@@ -145,7 +154,13 @@ impl TransportLinkUnicast {
             config,
             #[cfg(feature = "shared-memory")]
             shm_handoff: Box::new(shm_handoff),
+            closed_by_peer: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Whether the peer has sent a `Close` on this link.
+    pub(crate) fn closed_by_peer(&self) -> bool {
+        self.closed_by_peer.load(Ordering::Acquire)
     }
 
     pub(crate) fn link(&self) -> Link {
@@ -178,6 +193,7 @@ impl TransportLinkUnicast {
             config: self.config.clone(),
             #[cfg(feature = "shared-memory")]
             shm: self.shm_handoff.rx.clone(),
+            closed_by_peer: self.closed_by_peer.clone(),
         }
     }
 
@@ -302,9 +318,16 @@ pub(crate) struct TransportLinkUnicastRx {
     pub(crate) config: TransportLinkUnicastConfig,
     #[cfg(feature = "shared-memory")]
     pub(crate) shm: Arc<RxHandoffChannel>,
+    // LOCAL PATCH: the flag its `TransportLinkUnicast` shares with the TX half (BER-2676).
+    closed_by_peer: Arc<AtomicBool>,
 }
 
 impl TransportLinkUnicastRx {
+    /// Note that the peer has sent a `Close` on this link.
+    pub(crate) fn note_closed_by_peer(&self) {
+        self.closed_by_peer.store(true, Ordering::Release);
+    }
+
     pub async fn recv_batch<C, T>(
         &mut self,
         buff: C,

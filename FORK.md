@@ -86,12 +86,14 @@ yet at the commit that introduced the table.
     * `TransportClosed` for a transport that had closed or lost its last link, which is not a
       drop;
     * `LinkClosedQueued { batches }` for batches a reader that is alive lost: the link closed
-      at this end while its peer was not reading (a write at close found no room before the
-      keep-alive timeout, or was cut short by the close), or its write failed while the
-      transport kept another link to the peer;
+      at this end, with no `Close` from the peer, while its peer was not reading (a write at
+      close found no room before the keep-alive timeout, or was cut short by the close), or
+      its write failed, or the peer closed it, while the transport kept another link to the
+      peer;
     * `LinkResetQueued { batches }` for batches a link held when its connection was closed or
-      reset at the peer's end with no other link to it, which is what a peer whose process
-      ends gives. A peer whose zenoh closes the link while its process lives gives it too.
+      reset at the peer's end, or the peer sent a `Close` on it, with no other link to it,
+      which is what a peer whose session or process ends gives (BER-2676). A peer whose zenoh
+      closes the link while its process lives gives it too.
 
     A link whose write fails refuses every later push at once. The TX task that drains a link
     never waits for a push's lock: it takes the batch a push is filling only if no push holds

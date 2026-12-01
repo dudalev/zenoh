@@ -225,10 +225,13 @@ fn droppable() -> NetworkMessage {
 
 /// A TCP proxy that forwards between one accepted connection and `target`, stops reading
 /// while stalled, and drops both sockets once killed, so that a peer with data unread in them
-/// sees its connection reset. It keeps what it read from the accepted connection.
+/// sees its connection reset. It keeps what it read from the accepted connection. With
+/// `back_open`, a stall stops only the accepted connection's direction, so `target`'s writes
+/// still reach it.
 struct Proxy {
     endpoint: EndPoint,
     stalled: Arc<AtomicBool>,
+    back_open: Arc<AtomicBool>,
     killed: Arc<AtomicBool>,
     pumps: Arc<Mutex<Vec<JoinHandle<()>>>>,
     sent: Arc<Mutex<Vec<u8>>>,
@@ -239,26 +242,35 @@ impl Proxy {
         let port = get_free_tcp_port();
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         let stalled = Arc::new(AtomicBool::new(false));
+        let back_open = Arc::new(AtomicBool::new(false));
         let killed = Arc::new(AtomicBool::new(false));
         let pumps = Arc::new(Mutex::new(vec![]));
         let sent = Arc::new(Mutex::new(vec![]));
         std::thread::spawn({
             let (stalled, killed, pumps) = (stalled.clone(), killed.clone(), pumps.clone());
-            let sent = sent.clone();
+            let (sent, back_open) = (sent.clone(), back_open.clone());
             move || {
                 let (downstream, _) = listener.accept().unwrap();
                 let upstream = TcpStream::connect(("127.0.0.1", target_port)).unwrap();
-                for (from, to, kept) in [
+                for (from, to, kept, open) in [
                     (
                         downstream.try_clone().unwrap(),
                         upstream.try_clone().unwrap(),
                         Some(sent),
+                        None,
                     ),
-                    (upstream, downstream, None),
+                    (upstream, downstream, None, Some(back_open)),
                 ] {
                     let (stalled, killed) = (stalled.clone(), killed.clone());
                     pumps.lock().unwrap().push(std::thread::spawn(move || {
-                        pump(from, to, &stalled, &killed, kept.as_deref())
+                        pump(
+                            from,
+                            to,
+                            &stalled,
+                            open.as_deref(),
+                            &killed,
+                            kept.as_deref(),
+                        )
                     }));
                 }
             }
@@ -266,6 +278,7 @@ impl Proxy {
         Proxy {
             endpoint: format!("tcp/127.0.0.1:{port}").parse().unwrap(),
             stalled,
+            back_open,
             killed,
             pumps,
             sent,
@@ -294,13 +307,15 @@ fn pump(
     mut from: TcpStream,
     mut to: TcpStream,
     stalled: &AtomicBool,
+    open: Option<&AtomicBool>,
     killed: &AtomicBool,
     kept: Option<&Mutex<Vec<u8>>>,
 ) {
     from.set_read_timeout(Some(POLL)).unwrap();
     let mut buf = [0_u8; 16_384];
     while !killed.load(Ordering::SeqCst) {
-        if stalled.load(Ordering::SeqCst) {
+        let open = open.is_some_and(|open| open.load(Ordering::SeqCst));
+        if stalled.load(Ordering::SeqCst) && !open {
             std::thread::sleep(POLL);
             continue;
         }
@@ -352,8 +367,8 @@ fn overfill(transport: &TransportUnicast) {
 }
 
 // Each test's managers have ZenohIds of their own: 20 to 59, 80 to 119, 140 to 141, 210 to
-// 249 and 300 to 339 for the trials, 200 and 201 for the close, and from 400 on for the tests
-// of leases and of reopening.
+// 249 and 300 to 339 for the trials, 200 and 201 for the close, 202 and 203 for the peer's
+// close, and from 400 on for the tests of leases and of reopening.
 
 /// What the tx loss observer saw when a link through the proxy failed: whether the failed
 /// link was listed both before and after a push made right then, which it is when its own
@@ -547,6 +562,61 @@ async fn a_close_counts_the_batch_being_written() {
         losses
             .iter()
             .all(|loss| loss.priority != Priority::Background),
+        "{losses:?}"
+    );
+
+    proxy.kill();
+    ztimeout!(sending.close());
+    ztimeout!(receiving.close());
+}
+
+/// A link the peer closes, with batches held that it was not reading, reports them as lost
+/// with the connection closed at the peer's end, not as lost to a live reader: the peer is
+/// closing (BER-2676). A link closed at this end reports them to a live reader, as above.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_its_peer_closes_reports_no_live_reader() {
+    zenoh_util::init_log_from_env_or("error");
+    install_observers();
+    let receiving = manager(202, Arc::new(Counting::default()), None);
+    let port = get_free_tcp_port();
+    let listen: EndPoint = format!("tcp/127.0.0.1:{port}").parse().unwrap();
+    ztimeout!(receiving.add_listener(listen)).unwrap();
+    let proxy = Proxy::start(port);
+    let mut sizes = QueueSizeConf::default();
+    sizes.set_data(1).unwrap();
+    let sending = TransportManager::builder()
+        .whatami(WhatAmI::Peer)
+        .zid(zid(203))
+        .queue_size(sizes)
+        // The stalled proxy holds back this end's keep-alives too, so the peer must not expire
+        // the link before it sends its Close: the lease is far longer than the test.
+        .unicast(TransportManagerBuilderUnicast::default().lease(TIMEOUT))
+        .build_test(Arc::new(Sender))
+        .unwrap();
+    let transport = ztimeout!(sending.open_transport_unicast(proxy.endpoint.clone())).unwrap();
+
+    // The sender's writes stall, and the peer's Close still reaches it.
+    proxy.back_open.store(true, Ordering::SeqCst);
+    proxy.stalled.store(true, Ordering::SeqCst);
+    overfill(&transport);
+    let peer_side = ztimeout!(receiving.get_transport_unicast(&sending.zid())).unwrap();
+    ztimeout!(peer_side.close()).unwrap();
+    wait_closed(&sending, receiving.zid()).await;
+    wait_until("the sender reports what it held", || {
+        tx_losses_to(receiving.zid())
+            .iter()
+            .any(|loss| loss.priority == Priority::Data)
+    });
+    let losses = tx_losses_to(receiving.zid());
+    assert!(
+        losses.iter().any(|loss| loss.priority == Priority::Data
+            && matches!(loss.kind, TxLossKind::ResetQueued { .. })),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| !matches!(loss.kind, TxLossKind::ClosedQueued { .. })),
         "{losses:?}"
     );
 

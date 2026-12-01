@@ -462,7 +462,9 @@ enum Unwritten {
 
 /// Reports, per priority, the batches a link holds and will not write (BER-2554). A reader
 /// that is alive loses them when its connection was open and not reading, or when it stays
-/// reachable on another link of the transport.
+/// reachable on another link of the transport. A link its peer closed is read as one whose
+/// write failed: the peer is closing it, and a reader is alive only on another link
+/// (BER-2676).
 fn report_unsent(
     transport: &TransportUnicastUniversal,
     link: &TransportLinkUnicastTx,
@@ -477,8 +479,10 @@ fn report_unsent(
         return;
     }
     let reader_alive = match unwritten {
-        Unwritten::NotRead => true,
-        Unwritten::WriteFailed => transport.has_link_other_than(&link.inner.link),
+        Unwritten::NotRead if !link.inner.closed_by_peer() => true,
+        Unwritten::NotRead | Unwritten::WriteFailed => {
+            transport.has_link_other_than(&link.inner.link)
+        }
     };
     for (priority, batches) in batches.into_iter().enumerate() {
         if batches > 0 {

@@ -145,16 +145,18 @@ pub struct TxLoss {
 /// What a sender lost. Exhaustive, so that zenoh maps every kind to a push drop reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxLossKind {
-    /// A link's write found its connection closed or reset at the peer's end, with `batches`
-    /// batches of that priority queued or being written, and the transport had no other link
-    /// to the peer. This is what a peer whose process ends gives: its reader, gone with it,
-    /// loses nothing it would have read. A peer whose zenoh closes the link while its process
-    /// lives gives it too, and then its application has lost these messages.
+    /// A link's connection was closed or reset at the peer's end, or the peer sent a `Close`
+    /// on it, with `batches` batches of that priority queued or being written, and the
+    /// transport had no other link to the peer. This is what a peer whose session or process
+    /// ends gives: its reader, gone with it, loses nothing it would have read. A peer whose
+    /// zenoh closes the link while its process lives gives it too, and then its application
+    /// has lost these messages.
     ResetQueued { batches: usize },
     /// A link held `batches` batches of that priority, queued or being written, that a reader
-    /// that is alive has lost: the link closed at this end while its peer was not reading (a
-    /// write at close found no room before the keep-alive timeout, or was cut short by the
-    /// close), or its write failed while the transport kept another link to the peer.
+    /// that is alive has lost: the link closed at this end, with no `Close` from the peer,
+    /// while its peer was not reading (a write at close found no room before the keep-alive
+    /// timeout, or was cut short by the close), or its write failed, or the peer closed it,
+    /// while the transport kept another link to the peer.
     ClosedQueued { batches: usize },
     /// A `BlockFirst` push the transport had accepted found no batch before
     /// `wait_before_close`. The transport then closes.

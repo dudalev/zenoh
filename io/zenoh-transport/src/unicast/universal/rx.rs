@@ -245,6 +245,9 @@ impl TransportUnicastUniversal {
                     link,
                 )?,
                 TransportBody::Close(Close { reason, session }) => {
+                    // LOCAL PATCH: the peer closes this link, so what this end still holds
+                    // for it is not lost to a reader on it (BER-2676).
+                    link.note_closed_by_peer();
                     let l = Link::new_unicast(
                         &link.link,
                         link.config.priorities.clone(),
