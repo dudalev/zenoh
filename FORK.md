@@ -50,7 +50,8 @@ yet at the commit that introduced the table.
   Nothing `mlock`s a mapping, so locked memory does not limit shared memory at all. A read
   of zenoh-shm's statics after process exit has finalized them fails instead of panicking,
   so an allocation then fails, and a send that would have copied its payload into shared
-  memory sends it inline as it is.
+  memory sends it inline as it is. An allocation or a `ShmProvider::map` that fails gives its
+  chunk back to the backend, where upstream's `map` kept it on an early return.
   A transport manager that has begun to close runs no accept handshake, dials nothing, admits
   no new unicast transport and delivers nothing, so a closing session maps no shared-memory
   buffer. It refuses a transport with no Close frame, so the healthy peer whose dial it

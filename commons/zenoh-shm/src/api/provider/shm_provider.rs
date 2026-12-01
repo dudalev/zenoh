@@ -857,10 +857,19 @@ where
     /// Remember that chunk's len may be >= len!
     #[zenoh_macros::unstable_doc]
     pub fn map(&self, chunk: AllocatedChunk, len: usize) -> Result<ZShmMut, ZAllocError> {
-        let len = len.try_into().map_err(|_| ZAllocError::Other)?;
-
-        // allocate resources for SHM buffer
-        let (allocated_metadata, confirmed_metadata) = Self::alloc_resources()?;
+        // LOCAL PATCH: a map refused before `wrap` gives the chunk back to the backend, as
+        // `wrap` does on its own failure: no buffer will own it (BER-2489).
+        let prepared = len
+            .try_into()
+            .map_err(|_| ZAllocError::Other)
+            .and_then(|len| Ok((len, Self::alloc_resources()?)));
+        let (len, (allocated_metadata, confirmed_metadata)) = match prepared {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                self.backend.free(&chunk.descriptor);
+                return Err(e);
+            }
+        };
 
         // wrap everything to ShmBufInner
         let wrapped = self.wrap(chunk, len, allocated_metadata, confirmed_metadata)?;
