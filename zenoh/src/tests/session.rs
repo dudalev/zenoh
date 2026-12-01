@@ -196,3 +196,98 @@ mod runtime_state_weak_tests {
         }
     }
 }
+
+/// A message already on its way to a session that has begun closing names
+/// expression ids the close discarded. Dropping it is what a closing session
+/// should do, and it must not be reported as a key expression it does not know.
+/// An open session still reports one.
+mod closing_session_tests {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    use tracing_subscriber::{layer::SubscriberExt, Layer};
+    use zenoh_protocol::{
+        core::{Reliability, WireExpr},
+        network::{Mapping, Push, Request},
+    };
+
+    use crate::{
+        api::{config::Config, session::open},
+        net::primitives::Primitives,
+    };
+
+    /// Counts the ERROR events emitted on the thread it is set default for.
+    struct ErrorCount(Arc<AtomicUsize>);
+
+    impl<S: tracing::Subscriber> Layer<S> for ErrorCount {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// The ERROR events `f` emits on this thread.
+    fn errors_from(f: impl FnOnce()) -> usize {
+        let count = Arc::new(AtomicUsize::new(0));
+        let subscriber = tracing_subscriber::registry().with(ErrorCount(count.clone()));
+        tracing::subscriber::with_default(subscriber, f);
+        count.load(Ordering::SeqCst)
+    }
+
+    /// An expression id the session never declared.
+    fn undeclared() -> WireExpr<'static> {
+        WireExpr {
+            scope: 4242,
+            suffix: "".into(),
+            mapping: Mapping::Sender,
+        }
+    }
+
+    // Multicast scouting is off because this test calls the session's receive
+    // path directly and must meet no other peer; nothing here is routed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_closing_session_drops_what_names_an_id_its_close_discarded() {
+        let mut config = Config::default();
+        config.scouting.multicast.set_enabled(Some(false)).unwrap();
+        let session = open(config).await.unwrap();
+        let weak = session.downgrade();
+        let push = || Push {
+            wire_expr: undeclared(),
+            ..Push::rand()
+        };
+        let request = || Request {
+            wire_expr: undeclared(),
+            ..Request::rand()
+        };
+
+        assert_eq!(
+            errors_from(|| weak.send_push(&mut push(), Reliability::Reliable)),
+            1,
+            "THE CONTROL: an open session reports data for an id it does not know"
+        );
+        assert_eq!(
+            errors_from(|| weak.send_request(&mut request())),
+            1,
+            "THE CONTROL: and a query for one"
+        );
+
+        session.close().await.unwrap();
+        assert_eq!(
+            errors_from(|| weak.send_push(&mut push(), Reliability::Reliable)),
+            0,
+            "a closing session drops data for an id its close discarded"
+        );
+        assert_eq!(
+            errors_from(|| weak.send_request(&mut request())),
+            0,
+            "and a query for one"
+        );
+    }
+}

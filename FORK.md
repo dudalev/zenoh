@@ -70,6 +70,11 @@ yet at the commit that introduced the table.
   every cached route and only then finalizes its pending queries. Upstream left a closed peer
   in the routes of a peer that had not yet had its answer to the initial interest, so the next
   query waited out its timeout there.
+* **A closing session drops what is still arriving for it** (BER-2697). A push or a query that
+  reaches a session after its close began names expression ids the close has discarded.
+  Upstream resolved it against the cleared tables and logged an unknown key expression at
+  ERROR for each; every receive path that resolves an expression id now returns once the
+  session is closing, as the others already did.
 * **A dropped message is reported to the sender and to the receiver** (BER-2554), through
   `zenoh::drop_observer`, under `unstable`.
   * **Sender.** A push a face's transport does not deliver reaches the sending process's push

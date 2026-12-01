@@ -3411,6 +3411,11 @@ impl Primitives for WeakSession {
     fn send_push_consume(&self, msg: &mut Push, _reliability: Reliability, consume: bool) {
         trace!("recv Push {:?}", msg);
         let state = zread!(self.0.state);
+        // LOCAL PATCH: a closing session has discarded the ids this push may
+        // name, so it is dropped here rather than reported as an unknown one.
+        if state.primitives.is_none() {
+            return; // Session closing or closed
+        }
         let callbacks =
             state.subscriber_callbacks(false, SubscriberKind::Subscriber, &msg.wire_expr, false);
         drop(state);
@@ -3448,6 +3453,10 @@ impl Primitives for WeakSession {
         match &mut msg.payload {
             RequestBody::Query(m) => {
                 let state = zread!(self.0.state);
+                // LOCAL PATCH: as for a push, above.
+                if state.primitives.is_none() {
+                    return; // Session closing or closed
+                }
                 match state
                     .wireexpr_to_keyexpr(&msg.wire_expr, false)
                     .map(|k| k.into_owned())
