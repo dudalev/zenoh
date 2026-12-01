@@ -143,7 +143,8 @@ yet at the commit that introduced the table.
     started at or below what the old one had received, and its frames were dropped as old,
     with no report. The dial is now refused until the old transport has closed, and then
     opens a fresh one. A configured connector whose dial is refused retries as its retry
-    configuration says.
+    configuration says, unless this process already holds a transport with that peer: see
+    "Two links in one transport" below.
   * **Upstream defect, fixed: a lingering close froze the process's dialled links.** TCP and
     TLS links no longer set `SO_LINGER`, which upstream set to 10 s. On Linux a lingering
     `close()` only blocks the thread that drops the socket until the peer has acknowledged
@@ -175,9 +176,12 @@ yet at the commit that introduced the table.
     accepted dial is refused beside another link, but a dial that completes beside an
     accepted one is kept. Under scouting this is common among peers that start together. A
     refused dial means the pair is already connected; scouting does not redial a peer it has
-    a transport to, and a configured connector retries on its period while the other link
-    lives. A link that fails beside another reports what it held as
-    `LinkClosedQueued`, a push it refuses is `Dropped`, and the receiver sees the gap on the
+    a transport to, and a configured connector whose dial is refused beside a transport this
+    process holds with that peer takes that transport and stops dialling, its endpoint
+    recorded so that it dials again when the transport closes (BER-2629). Upstream's
+    refusal stays an error to `open_transport_unicast`, now `DialRefusedBesideTransport`.
+    A link that fails beside another reports what it held as `LinkClosedQueued`, a push it
+    refuses is `Dropped`, and the receiver sees the gap on the
     other link. In that state the writer cannot tell a dying peer from a live one: a dying
     peer's write failures read as a live reader's loss, `LinkClosedQueued`, and at high rates
     as `Dropped` too; and a push refused beside another link arms no SN skip, since its

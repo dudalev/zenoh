@@ -515,6 +515,9 @@ where
         C: Fn() -> T + Copy,
         T: AsMut<[u8]> + ZSliceBuffer + 'static,
     {
+        // LOCAL PATCH: the header is read only with `transport_compression`, so the `uring`
+        // build without it warned, and failed under `build.warnings = "deny"` (BER-2629).
+        #[cfg_attr(not(feature = "transport_compression"), allow(unused_variables))]
         let h = self.split_uring()?;
 
         #[cfg(feature = "transport_compression")]

@@ -46,6 +46,29 @@ use crate::unicast::authentication::TransportAuthId;
 #[cfg(feature = "auth_usrpwd")]
 use crate::unicast::establishment::ext::auth::UsrPwdId;
 
+// LOCAL PATCH (BER-2629).
+/// A dial the peer refused with `MAX_LINKS` while this process already holds a transport with
+/// it: no further link is admitted beside that transport, and the connection the dial was for
+/// exists. It is still an error, as upstream's refusal is, so a caller that needs the transport
+/// takes it with [`TransportManager::get_transport_unicast`](crate::TransportManager::get_transport_unicast).
+#[derive(Debug)]
+pub struct DialRefusedBesideTransport {
+    /// The peer.
+    pub zid: ZenohIdProto,
+}
+
+impl fmt::Display for DialRefusedBesideTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} refused the dial: this process already holds a transport with it",
+            self.zid
+        )
+    }
+}
+
+impl std::error::Error for DialRefusedBesideTransport {}
+
 /*************************************/
 /*        TRANSPORT UNICAST          */
 /*************************************/

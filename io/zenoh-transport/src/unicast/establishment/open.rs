@@ -38,7 +38,7 @@ use crate::{
             LinkUnicastWithOpenAck, TransportLinkUnicast, TransportLinkUnicastConfig,
             TransportLinkUnicastDirection,
         },
-        TransportConfigUnicast, TransportUnicast,
+        DialRefusedBesideTransport, TransportConfigUnicast, TransportUnicast,
     },
     RemoteBoundCallback, TransportManager, TransportPeer,
 };
@@ -46,6 +46,19 @@ use crate::{
 use crate::{common::shm::interop::LinkShmHandoffConfig, unicast::link::TransportLinkShmHandoff};
 
 type OpenError = (zenoh_result::Error, Option<u8>);
+
+// LOCAL PATCH (BER-2629).
+/// The peer's `Close` with `MAX_LINKS` in place of its OpenAck.
+#[derive(Debug)]
+struct MaxLinksRefused(String);
+
+impl std::fmt::Display for MaxLinksRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MaxLinksRefused {}
 
 struct StateTransport {
     batch_size: BatchSize,
@@ -529,7 +542,11 @@ impl<'a, 'b: 'a> OpenFsm for &'a mut OpenLink<'b> {
                     link,
                 );
                 match reason {
-                    close::reason::MAX_LINKS => tracing::debug!("{}", e),
+                    // LOCAL PATCH: typed, so that `open_link` can tell it (BER-2629).
+                    close::reason::MAX_LINKS => {
+                        tracing::debug!("{}", e);
+                        return Err((MaxLinksRefused(e.to_string()).into(), None));
+                    }
                     _ => tracing::error!("{}", e),
                 }
                 return Err((e.into(), None));
@@ -748,7 +765,26 @@ pub(crate) async fn open_link(
             .await
     );
 
-    let oack_out = step!(fsm.recv_open_ack((&mut link_unicast, &mut state)).await);
+    // LOCAL PATCH: a dial the peer refused beside a transport this process already holds with
+    // it says so, since the connection it was for exists (BER-2629).
+    let oack_out = match fsm.recv_open_ack((&mut link_unicast, &mut state)).await {
+        Ok(output) => output,
+        Err((e, reason)) => {
+            let _ = link_unicast.close(reason).await;
+            let held = e.downcast_ref::<MaxLinksRefused>().is_some()
+                && manager
+                    .get_transport_unicast(&iack_out.other_zid)
+                    .await
+                    .is_some();
+            if held {
+                return Err(DialRefusedBesideTransport {
+                    zid: iack_out.other_zid,
+                }
+                .into());
+            }
+            return Err(e);
+        }
+    };
 
     // extract SHM configuration if available
     #[cfg(feature = "shared-memory")]

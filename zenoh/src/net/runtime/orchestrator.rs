@@ -44,6 +44,7 @@ use zenoh_protocol::{
     scouting::{HelloProto, Scout, ScoutingBody, ScoutingMessage},
 };
 use zenoh_result::{bail, zerror, ZResult};
+use zenoh_transport::unicast::{DialRefusedBesideTransport, TransportUnicast};
 
 use super::{Runtime, RuntimeSession};
 use crate::net::{common::AutoConnect, protocol::linkstate::LinkInfo};
@@ -484,10 +485,38 @@ impl Runtime {
         Ok(())
     }
 
+    // LOCAL PATCH (BER-2629).
+    /// A transport with the peer at `peer`: the one a dial opens, or, when the peer refused the
+    /// dial beside a transport this process already holds with it, that transport. The held
+    /// transport is one the peer opened, as when two peers list each other in `connect`, or
+    /// one this process opened over another endpoint of the same peer. A connector that stopped
+    /// at the refusal would otherwise redial on its retry period for as long as the transport
+    /// lives. Its session records the endpoint, so the connector dials again when it closes.
+    async fn open_or_held(&self, peer: &EndPoint) -> ZResult<TransportUnicast> {
+        let e = match self.manager().open_transport_unicast(peer.clone()).await {
+            Ok(transport) => return Ok(transport),
+            Err(e) => e,
+        };
+        let Some(zid) = e
+            .downcast_ref::<DialRefusedBesideTransport>()
+            .map(|refused| refused.zid)
+        else {
+            return Err(e);
+        };
+        match self.manager().get_transport_unicast(&zid).await {
+            Some(transport) => {
+                tracing::debug!(
+                    "{peer}: connected to {zid} over the transport already held with it"
+                );
+                Ok(transport)
+            }
+            None => Err(e),
+        }
+    }
+
     async fn peer_connector(&self, peer: EndPoint) -> ZResult<()> {
         let result = self
-            .manager()
-            .open_transport_unicast(peer.clone())
+            .open_or_held(&peer)
             .await
             .and_then(|transport| -> ZResult<_> {
                 let cb = transport
@@ -938,8 +967,7 @@ impl Runtime {
                     self.get_connect_retry_config(&peer)
                 );
                 let result = self
-                    .manager()
-                    .open_transport_unicast(peer.clone())
+                    .open_or_held(&peer)
                     .await
                     .and_then(|transport| -> ZResult<_> {
                         let zid = transport.get_zid()?;
