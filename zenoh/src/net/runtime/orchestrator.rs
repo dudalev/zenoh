@@ -1640,12 +1640,18 @@ mod tests {
                 .await
                 .unwrap();
             assert!(
-                runtime.connect(&peer_zid, &[locator.clone()]).await,
+                runtime
+                    .connect(&peer_zid, std::slice::from_ref(&locator))
+                    .await,
                 "an open runtime must connect to the peer"
             );
 
             // THE CONTROL: open, a peer the runtime has a transport to is connected.
-            assert!(runtime.connect_peer(&peer_zid, &[locator.clone()]).await);
+            assert!(
+                runtime
+                    .connect_peer(&peer_zid, std::slice::from_ref(&locator))
+                    .await
+            );
 
             runtime.manager().mark_closed_for_test();
             assert!(

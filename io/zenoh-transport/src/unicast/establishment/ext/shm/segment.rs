@@ -161,13 +161,16 @@ impl ShmTransportMetadataSegment {
 /// shared segment layout and so the peer protocol.
 const COUNTER_REUSE_REPORT_WINDOW: Duration = Duration::from_secs(5);
 
+/// A free counter index and the instant it was released.
+type FreeCounter = (ShmCounterID, Option<Instant>);
+
 pub struct TXAuthSegment {
     segment: ShmTransportMetadataSegment,
     /// Free counter indices with the instant each was released, oldest first.
     ///
     /// `None` for an index that has never been leased, so a fresh segment hands
     /// out all of its counters without waiting.
-    available_shm_counters: Arc<std::sync::Mutex<VecDeque<(ShmCounterID, Option<Instant>)>>>,
+    available_shm_counters: Arc<std::sync::Mutex<VecDeque<FreeCounter>>>,
 }
 
 impl std::fmt::Debug for TXAuthSegment {

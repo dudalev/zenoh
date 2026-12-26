@@ -222,6 +222,10 @@ yet at the commit that introduced the table.
 * **No test binds a socket in the source tree** (BER-2480). Upstream's unix-socket and
   unixpipe tests bound theirs at paths relative to the package, so one that ended early left
   its socket in the tree. See "Tests and the files they bind" below.
+* **Clippy passes on the pinned toolchain.** For it three upstream lines differ, none in what
+  it does: a `.get()` before `%` on a `NonZeroUsize` in `commons/zenoh-shm/src/lib.rs` and in
+  `posix_shm_provider_backend_binary_heap.rs`, and a second `#[arg(long)]` on one field in
+  `examples/src/lib.rs`. See "Clippy" below.
 * **`rust-toolchain.toml`: 1.101** (upstream pins 1.97.1). The fork's own MSRV declaration is
   unchanged at `rust-version = "1.75.0"`, which is upstream's claim and what the non-member
   `ci/zenoh-1-75` crate exists to test; nothing builds this fork on anything but the pinned
@@ -274,6 +278,11 @@ for a feature that is off compiles to `running 0 tests` and reports `ok`: read t
 zenoh-transport's tests do not build zenoh (BER-2470), so its features need not match zenoh's.
 A target of zenoh or of zenohd runs the same way, for instance `cargo test -p zenoh --test qos`
 or `cargo test -p zenohd --test attachments`.
+
+**Clippy.** The combinations are those of the "Clippy" steps of `.github/workflows/ci.yml`,
+from `-p zenoh --no-default-features` to `--all-features`, each with `--all-targets` and
+`-- --deny warnings`. Run them with the pinned toolchain, so without that file's `+stable`.
+Measured 2026-12-26 on `rustc 1.101.0`: all nine pass, one run each.
 
 **What the suite does, with the number of runs beside it.** Measured 2026-11-14 on
 `rustc 1.100.0 (0ef1bc386)`:

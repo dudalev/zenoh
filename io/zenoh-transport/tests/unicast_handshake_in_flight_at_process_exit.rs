@@ -601,7 +601,7 @@ fn held_accept(test: &str, id: u8, control: bool) {
     }
     let admitted = format!("{EXITING} having admitted {}", u8::from(control));
     assert!(
-        stdout.iter().any(|line| *line == admitted),
+        stdout.contains(&admitted),
         "the child must have admitted exactly the control before it exited, {admitted:?}\n{log}"
     );
     assert!(

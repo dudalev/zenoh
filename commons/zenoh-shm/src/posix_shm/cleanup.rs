@@ -74,6 +74,32 @@ mod platform {
             .unwrap_or(false)
     }
 
+    fn cleanup_orphaned_segments_inner() -> ZResult<()> {
+        #[cfg(shm_external_lockfile)]
+        let shm_files = fs::read_dir(std::env::temp_dir())?;
+        #[cfg(not(shm_external_lockfile))]
+        let shm_files = fs::read_dir("/dev/shm")?;
+
+        for segment_file in shm_files.filter_map(Result::ok).filter(|f| {
+            if let Some(ext) = f.path().extension() {
+                return ext == "zenoh" && old_enough_to_be_an_orphan(f);
+            }
+            false
+        }) {
+            if let Some(Some(id_str)) = segment_file
+                .path()
+                .file_stem()
+                .map(|os_str| os_str.to_str())
+            {
+                if let Ok(id) = id_str.parse::<u64>() {
+                    shm::Segment::ensure_not_persistent(id);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     #[cfg(test)]
     mod tests {
         use std::num::NonZeroUsize;
@@ -136,31 +162,5 @@ mod platform {
                 "an old segment must remain eligible, or orphan cleanup stops working"
             );
         }
-    }
-
-    fn cleanup_orphaned_segments_inner() -> ZResult<()> {
-        #[cfg(shm_external_lockfile)]
-        let shm_files = fs::read_dir(std::env::temp_dir())?;
-        #[cfg(not(shm_external_lockfile))]
-        let shm_files = fs::read_dir("/dev/shm")?;
-
-        for segment_file in shm_files.filter_map(Result::ok).filter(|f| {
-            if let Some(ext) = f.path().extension() {
-                return ext == "zenoh" && old_enough_to_be_an_orphan(f);
-            }
-            false
-        }) {
-            if let Some(Some(id_str)) = segment_file
-                .path()
-                .file_stem()
-                .map(|os_str| os_str.to_str())
-            {
-                if let Ok(id) = id_str.parse::<u64>() {
-                    shm::Segment::ensure_not_persistent(id);
-                }
-            }
-        }
-
-        Ok(())
     }
 }
