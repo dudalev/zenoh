@@ -222,7 +222,7 @@ yet at the commit that introduced the table.
 * **No test binds a socket in the source tree** (BER-2480). Upstream's unix-socket and
   unixpipe tests bound theirs at paths relative to the package, so one that ended early left
   its socket in the tree. See "Tests and the files they bind" below.
-* **`rust-toolchain.toml`: 1.100** (upstream pins 1.97.1). The fork's own MSRV declaration is
+* **`rust-toolchain.toml`: 1.101** (upstream pins 1.97.1). The fork's own MSRV declaration is
   unchanged at `rust-version = "1.75.0"`, which is upstream's claim and what the non-member
   `ci/zenoh-1-75` crate exists to test; nothing builds this fork on anything but the pinned
   toolchain.
@@ -296,6 +296,18 @@ adds BER-2479, BER-2480, BER-2486 and BER-2487:
 | the full-feature command above | the later code | 1 | green, 123 test binaries and 37 doc-test sets, 973 passed / 0 failed / 126 ignored |
 | the consumer's two builds, as above | the later code | 1 each | builds clean |
 | `cargo doc -p zenoh-test`, and with `--features sessions` | the later code | 1 each | builds clean |
+
+On `rustc 1.101.0 (4fe83d837)`, measured 2026-12-26 at the code of tag `hecate-1.10.2-9`, with
+other builds and tests running on the host:
+
+| command | runs | result |
+|---|---|---|
+| the full-feature command above | 1 | red: 127 test binaries and 37 doc-test sets, 1,027 passed / 1 failed / 126 ignored |
+| `cargo check -p zenoh --no-default-features -F transport_tcp,shared-memory`, and with `,unstable` (the consumer's set) | 1 each | clean |
+
+The one failure is `a_link_its_peer_closes_reports_no_live_reader` in zenoh-transport's
+`unicast_link_loss`. On a busy host that file's `overfill` can end before the link has stalled,
+and the link then holds nothing to report (BER-3696). The test passes when it runs alone.
 
 `tests::link_weights` picks its routers' ports free and binds them only as each router opens,
 so another test of the binary can take one in between. It then opens its routers again on new
